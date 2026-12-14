@@ -1,654 +1,239 @@
-import React, { useState } from 'react';
-import {
-  SafeAreaView,
-  View,
-  Text,
-  TouchableOpacity,
-  FlatList,
-  Image,
-  ActivityIndicator,
-  StyleSheet,
-  StatusBar,
-  Platform,
-  ViewStyle,
-} from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Animated, Easing, Image, Linking, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
-const API_BASE_URL = 'http://172.24.147.223:3000';
+const API_BASE_URL = 'http://172.24.147.196:3000';
+type SortMode = 'asc' | 'desc';
+type TabMode = 'scan' | 'history';
+type ProviderTag = 'Jan Aushadhi' | 'Indian Pharma';
 
-interface Alternative {
-  generic: string;
-  prescribedPrice: string;
-  cheaperBrand: string;
-  cheaperPrice: string;
-  savings: string;
+interface MedOption { id: string; brand: string; salt: string; tag: ProviderTag; price: number; note: string; }
+interface MedItem { id: string; name: string; dosage: string; freq: string; salt: string; refPrice: number; options: MedOption[]; cheapestId: string; }
+interface ScanLog { id: string; time: string; raw: string; uri?: string; meds: MedItem[]; }
+
+const CATALOG: { salt: string; keys: string[]; ref: number; opts: Omit<MedOption, 'id' | 'salt'>[] }[] = [
+  { salt: 'Doxylamine + Pyridoxine', keys: ['vomilast', 'doxylamine', 'pyridoxine'], ref: 145, opts: [{ brand: 'Jan Aushadhi Doxylamine + Pyridoxine', tag: 'Jan Aushadhi', price: 28, note: 'PMBJP' }, { brand: 'Doxinate (Indian Pharma)', tag: 'Indian Pharma', price: 72, note: 'India' }, { brand: 'Vomilast (Reference)', tag: 'Indian Pharma', price: 145, note: 'Ref' }] },
+  { salt: 'Folic Acid', keys: ['folic', 'folate', 'folvite'], ref: 68, opts: [{ brand: 'Jan Aushadhi Folic Acid 5mg', tag: 'Jan Aushadhi', price: 12, note: 'PMBJP' }, { brand: 'Folvite (Indian Pharma)', tag: 'Indian Pharma', price: 46, note: 'India' }] },
+  { salt: 'Clarithromycin', keys: ['zoclar', 'clarithromycin', 'claribid'], ref: 390, opts: [{ brand: 'Jan Aushadhi Clarithromycin 500mg', tag: 'Jan Aushadhi', price: 96, note: 'PMBJP' }, { brand: 'Claribid (Indian Pharma)', tag: 'Indian Pharma', price: 245, note: 'India' }, { brand: 'Zoclar (Reference)', tag: 'Indian Pharma', price: 390, note: 'Ref' }] },
+  { salt: 'Isoxsuprine', keys: ['gestakind', 'isoxsuprine'], ref: 175, opts: [{ brand: 'Jan Aushadhi Isoxsuprine 10mg', tag: 'Jan Aushadhi', price: 34, note: 'PMBJP' }, { brand: 'Gestakind (Reference)', tag: 'Indian Pharma', price: 175, note: 'Ref' }] },
+  { salt: 'Ivermectin', keys: ['ivercid', 'ivermectin'], ref: 130, opts: [{ brand: 'Jan Aushadhi Ivermectin 12mg', tag: 'Jan Aushadhi', price: 24, note: 'PMBJP' }, { brand: 'Ivercid (Reference)', tag: 'Indian Pharma', price: 130, note: 'Ref' }] },
+  { salt: 'Levocetirizine + Montelukast', keys: ['levo m', 'levom', 'montelukast', 'levocetirizine'], ref: 215, opts: [{ brand: 'Jan Aushadhi Montelukast + Levocetirizine', tag: 'Jan Aushadhi', price: 38, note: 'PMBJP' }, { brand: 'Telekast-L (Indian Pharma)', tag: 'Indian Pharma', price: 124, note: 'India' }, { brand: 'Levo-M (Reference)', tag: 'Indian Pharma', price: 215, note: 'Ref' }] },
+  { salt: 'Amoxycillin + Clavulanate', keys: ['augmentin', 'amoxycillin', 'amoxicillin', 'moxikind'], ref: 240, opts: [{ brand: 'Jan Aushadhi Amoxycillin + Clavulanate 625', tag: 'Jan Aushadhi', price: 58, note: 'PMBJP' }, { brand: 'Moxikind-CV (Indian Pharma)', tag: 'Indian Pharma', price: 158, note: 'India' }, { brand: 'Augmentin 625 (Reference)', tag: 'Indian Pharma', price: 240, note: 'Ref' }] },
+  { salt: 'Pantoprazole + Domperidone', keys: ['pan-d', 'pan d', 'pand', 'pantoprazole', 'domperidone'], ref: 155, opts: [{ brand: 'Jan Aushadhi Pantoprazole + Domperidone', tag: 'Jan Aushadhi', price: 26, note: 'PMBJP' }, { brand: 'Pantocid-D (Indian Pharma)', tag: 'Indian Pharma', price: 108, note: 'India' }, { brand: 'Pan-D (Reference)', tag: 'Indian Pharma', price: 155, note: 'Ref' }] },
+  { salt: 'Paracetamol', keys: ['dolo', 'paracetamol', 'calpol', 'crocin'], ref: 34, opts: [{ brand: 'Jan Aushadhi Paracetamol', tag: 'Jan Aushadhi', price: 9, note: 'PMBJP' }, { brand: 'Calpol (Indian Pharma)', tag: 'Indian Pharma', price: 24, note: 'India' }, { brand: 'Dolo 650 (Reference)', tag: 'Indian Pharma', price: 34, note: 'Ref' }] },
+  { salt: 'Azithromycin', keys: ['azithral', 'azithromycin', 'azee'], ref: 138, opts: [{ brand: 'Jan Aushadhi Azithromycin 500mg', tag: 'Jan Aushadhi', price: 32, note: 'PMBJP' }, { brand: 'Azee 500 (Indian Pharma)', tag: 'Indian Pharma', price: 96, note: 'India' }, { brand: 'Azithral 500 (Reference)', tag: 'Indian Pharma', price: 138, note: 'Ref' }] },
+];
+
+function mapMed(raw: any, i: number): MedItem {
+  const name = String(raw?.name ?? 'Medicine').trim() || 'Medicine';
+  const dosage = String(raw?.dosage ?? 'As prescribed').trim();
+  const freq = String(raw?.frequency ?? 'Follow Rx').trim();
+  const hit = CATALOG.find((c) => c.keys.some((k) => `${name} ${raw?.alternative?.generic ?? ''}`.toLowerCase().includes(k)));
+  const salt = String(raw?.alternative?.generic ?? hit?.salt ?? name).trim();
+  const options: MedOption[] = hit
+    ? hit.opts.map((o, idx) => ({ ...o, id: `${i}-${idx}`, salt }))
+    : [
+        { id: `${i}-ja`, brand: `Jan Aushadhi ${salt}`, salt, tag: 'Jan Aushadhi', price: 18, note: 'PMBJP' },
+        { id: `${i}-in`, brand: String(raw?.alternative?.cheaperBrand ?? `${salt} (Indian Pharma)`).trim(), salt, tag: 'Indian Pharma', price: Number(raw?.alternative?.cheaperPrice) || 55, note: 'India' },
+      ];
+  const refPrice = Number(raw?.alternative?.prescribedPrice) || hit?.ref || Math.max(...options.map((o) => o.price));
+  const cheapestId = [...options].sort((a, b) => a.price - b.price)[0].id;
+  return { id: `${Date.now()}-${i}`, name, dosage, freq, salt, refPrice, options, cheapestId };
 }
 
-interface Medication {
-  name: string;
-  dosage: string;
-  frequency: string;
-  alternative?: Alternative | null;
-}
-
-const COLORS = {
-  primary: '#0E7C66',
-  primaryDark: '#0A5C4C',
-  primarySoft: '#E3F4EF',
-  save: '#16A34A',
-  saveDark: '#0F7A37',
-  saveSoft: '#DCFCE7',
-  bg: '#F4F7F6',
-  card: '#FFFFFF',
-  ink: '#0F1F1B',
-  muted: '#5B6B67',
-  line: '#E4EAE8',
-  danger: '#C2410C',
-  dangerSoft: '#FFF1EA',
-  onDark: '#FFFFFF',
-  onDarkMuted: '#CDEBE3',
-};
-
-const shadow = (depth: number): ViewStyle =>
-  Platform.select<ViewStyle>({
-    ios: {
-      shadowColor: '#0A2E26',
-      shadowOffset: { width: 0, height: depth },
-      shadowOpacity: 0.08 + depth * 0.01,
-      shadowRadius: depth * 2.5,
-    },
-    default: { elevation: depth },
-  }) as ViewStyle;
-
-const SLOT_LABELS = ['Morning', 'Afternoon', 'Night'] as const;
-
-function parseSchedule(freq: string): boolean[] | null {
-  const parts = freq.match(/^(\d)-(\d)-(\d)$/);
-  if (!parts) return null;
-  return [parts[1] !== '0', parts[2] !== '0', parts[3] !== '0'];
-}
-
-function CameraGlyph({ color }: { color: string }) {
+function PressSpring({ label, onPress, disabled, alt }: { label: string; onPress: () => void; disabled?: boolean; alt?: boolean }) {
+  const s = useRef(new Animated.Value(1)).current;
   return (
-    <View style={glyph.cameraWrap}>
-      <View style={[glyph.cameraBump, { backgroundColor: color }]} />
-      <View style={[glyph.cameraBody, { borderColor: color }]}>
-        <View style={[glyph.cameraLens, { borderColor: color }]} />
-      </View>
-    </View>
+    <Animated.View style={{ transform: [{ scale: s }], flex: 1 }}>
+      <Pressable
+        disabled={disabled} onPress={onPress}
+        onPressIn={() => Animated.spring(s, { toValue: 0.96, useNativeDriver: true, speed: 35 }).start()}
+        onPressOut={() => Animated.spring(s, { toValue: 1, useNativeDriver: true, speed: 28 }).start()}
+        style={[st.btn, alt ? st.btnAlt : st.btnMain, disabled && { opacity: 0.5 }]}
+      >
+        <Text style={[st.btnTxt, alt && st.btnTxtAlt]}>{label}</Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
-function GalleryGlyph({ color }: { color: string }) {
+function MedCard({ m, idx, sort }: { m: MedItem; idx: number; sort: SortMode }) {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    a.setValue(0);
+    Animated.timing(a, { toValue: 1, duration: 360, delay: Math.min(idx * 80, 360), easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [a, idx, m.id]);
+  const sorted = useMemo(() => [...m.options].sort((x, y) => (sort === 'asc' ? x.price - y.price : y.price - x.price)), [m.options, sort]);
+  const saved = Math.max(0, m.refPrice - Math.min(...m.options.map((o) => o.price)));
   return (
-    <View style={[glyph.galleryFrame, { borderColor: color }]}>
-      <View style={[glyph.gallerySun, { backgroundColor: color }]} />
-      <View style={[glyph.galleryHill, { backgroundColor: color }]} />
-    </View>
-  );
-}
-
-function ScheduleRow({ frequency }: { frequency: string }) {
-  const slots = parseSchedule(frequency);
-  if (!slots) {
-    return (
-      <View style={styles.freqFallback}>
-        <Text style={styles.freqFallbackText}>{frequency}</Text>
+    <Animated.View style={[st.card, { opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }] }]}>
+      <View style={st.row}>
+        <View style={{ flex: 1 }}><Text style={st.medName}>{m.name}</Text><Text style={st.meta}>{m.dosage} • {m.freq}</Text></View>
+        {saved > 0 ? <Text style={st.save}>Save ₹{saved}</Text> : null}
       </View>
-    );
-  }
-  return (
-    <View style={styles.scheduleRow}>
-      {SLOT_LABELS.map((label, i) => (
-        <View
-          key={label}
-          style={[styles.slot, slots[i] ? styles.slotOn : styles.slotOff]}
-          accessible
-          accessibilityLabel={`${label}: ${slots[i] ? 'take dose' : 'no dose'}`}
-        >
-          <View style={[styles.slotDot, slots[i] ? styles.slotDotOn : styles.slotDotOff]} />
-          <Text style={[styles.slotText, slots[i] ? styles.slotTextOn : styles.slotTextOff]}>
-            {label}
-          </Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function SavingsCard({ alt }: { alt: Alternative }) {
-  return (
-    <View style={styles.saveCard}>
-      <View style={styles.saveTop}>
-        <Text style={styles.saveEyebrow}>ASK MEDICAL STORE & SAVE</Text>
-        <View style={styles.savePill}>
-          <Text style={styles.savePillText}>{alt.savings}</Text>
-        </View>
-      </View>
-
-      <Text style={styles.saveBrand}>{alt.cheaperBrand}</Text>
-      <Text style={styles.saveGeneric}>Same content · {alt.generic}</Text>
-
-      <View style={styles.priceRow}>
-        <View style={styles.priceCol}>
-          <Text style={styles.priceLabel}>Prescribed</Text>
-          <Text style={styles.priceOld}>{alt.prescribedPrice}</Text>
-        </View>
-        <View style={styles.priceDivider} />
-        <View style={styles.priceCol}>
-          <Text style={styles.priceLabel}>You pay</Text>
-          <Text style={styles.priceNew}>{alt.cheaperPrice}</Text>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function MedicationCard({ item, index }: { item: Medication; index: number }) {
-  return (
-    <View style={styles.medCard}>
-      <View style={styles.medHeader}>
-        <View style={styles.indexBadge}>
-          <Text style={styles.indexText}>{index + 1}</Text>
-        </View>
-        <View style={styles.medTitleWrap}>
-          <Text style={styles.medName} numberOfLines={2}>
-            {item.name}
-          </Text>
-          <Text style={styles.medSub}>Prescribed medicine</Text>
-        </View>
-        <View style={styles.dosageBadge}>
-          <Text style={styles.dosageText}>{item.dosage}</Text>
-        </View>
-      </View>
-
-      <Text style={styles.sectionLabel}>DOSE SCHEDULE · {item.frequency}</Text>
-      <ScheduleRow frequency={item.frequency} />
-
-      {item.alternative ? <SavingsCard alt={item.alternative} /> : null}
-    </View>
+      <Text style={st.salt}>Generic Salt: {m.salt}</Text>
+      {sorted.map((o) => {
+        const cheap = o.id === m.cheapestId;
+        return (
+          <View key={o.id} style={[st.opt, cheap && st.optCheap]}>
+            <View style={{ flex: 1 }}><Text style={st.tag}>{o.tag}{cheap ? ' • CHEAPEST' : ''}</Text><Text style={st.brand}>{o.brand}</Text></View>
+            <Text style={[st.price, cheap && { color: '#34D399' }]}>₹{o.price}</Text>
+          </View>
+        );
+      })}
+    </Animated.View>
   );
 }
 
 export default function App() {
-  const [imageUri, setImageUri] = useState<string | null>(null);
-  const [medications, setMedications] = useState<Medication[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabMode>('scan');
+  const [sort, setSort] = useState<SortMode>('asc');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [raw, setRaw] = useState('');
+  const [uri, setUri] = useState<string | undefined>();
+  const [meds, setMeds] = useState<MedItem[]>([]);
+  const [logs, setLogs] = useState<ScanLog[]>([]);
+  const [deniedModal, setDeniedModal] = useState(false);
+  const laser = useRef(new Animated.Value(0)).current;
 
-  const processAsset = async (asset: ImagePicker.ImagePickerAsset) => {
-    if (!asset?.uri || !asset?.base64) {
-      setErrorMsg('Could not read image data.');
+  useEffect(() => {
+    if (!busy) { laser.setValue(0); return; }
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(laser, { toValue: 1, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(laser, { toValue: 0, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [busy, laser]);
+
+  const sendAsset = async (asset: ImagePicker.ImagePickerAsset) => {
+    if (!asset.base64) { setErr('Missing image base64.'); return; }
+    setErr(null); setUri(asset.uri); setBusy(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/scan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imageBase64: asset.base64 }) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      const list = (Array.isArray(json?.medications) ? json.medications : []).map((x: any, i: number) => mapMed(x, i));
+      const txt = String(json?.rawText ?? '').trim();
+      setRaw(txt); setMeds(list); setTab('scan');
+      setLogs((p) => [{ id: `${Date.now()}`, time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }), raw: txt, uri: asset.uri, meds: list }, ...p]);
+    } catch (e: any) { setErr(e?.message || 'Scan failed'); } finally { setBusy(false); }
+  };
+
+  const openCam = async () => {
+    const p = await ImagePicker.requestCameraPermissionsAsync();
+    if (!p.granted) {
+      if (!p.canAskAgain) setDeniedModal(true);
+      else Alert.alert('Camera Permission', 'Allow camera access to scan prescriptions.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Settings', onPress: () => Linking.openSettings() }]);
       return;
     }
-    setImageUri(asset.uri);
-    setMedications([]);
-    setLoading(true);
-    try {
-      const response = await fetch(`${API_BASE_URL}/scan`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: asset.base64 }),
-      });
-      const data = await response.json();
-      setMedications(data.medications || []);
-    } catch {
-      setErrorMsg('Cannot reach MedScan server. Check Wi-Fi.');
-    } finally {
-      setLoading(false);
-    }
+    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.75, base64: true });
+    if (!r.canceled && r.assets[0]) await sendAsset(r.assets[0]);
   };
 
-  const handleCamera = async () => {
-    setErrorMsg(null);
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) return setErrorMsg('Camera permission is required.');
-    const result = await ImagePicker.launchCameraAsync({ base64: true, quality: 0.85 });
-    if (!result.canceled && result.assets?.[0]) await processAsset(result.assets[0]);
+  const openGal = async () => {
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.75, base64: true });
+    if (!r.canceled && r.assets[0]) await sendAsset(r.assets[0]);
   };
-
-  const handleGallery = async () => {
-    setErrorMsg(null);
-    const result = await ImagePicker.launchImageLibraryAsync({ base64: true, quality: 0.85 });
-    if (!result.canceled && result.assets?.[0]) await processAsset(result.assets[0]);
-  };
-
-  const altCount = medications.filter((m) => !!m.alternative).length;
-
-  const header = (
-    <View>
-      <View style={styles.hero}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoMark}>
-            <View style={styles.logoCrossV} />
-            <View style={styles.logoCrossH} />
-          </View>
-          <Text style={styles.brand}>MedScan</Text>
-        </View>
-        <Text style={styles.heroTitle}>Same medicine.{'\n'}Smaller bill.</Text>
-        <Text style={styles.heroSub}>
-          Scan a prescription to find cheaper brands with the exact same content.
-        </Text>
-      </View>
-
-      <View style={styles.actionCard}>
-        <TouchableOpacity
-          style={[styles.primaryBtn, loading && styles.btnDisabled]}
-          onPress={handleCamera}
-          disabled={loading}
-          activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel="Scan prescription with camera"
-        >
-          <CameraGlyph color={COLORS.onDark} />
-          <Text style={styles.primaryBtnText}>Scan Prescription</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.secondaryBtn, loading && styles.btnDisabled]}
-          onPress={handleGallery}
-          disabled={loading}
-          activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel="Choose prescription from gallery"
-        >
-          <GalleryGlyph color={COLORS.primary} />
-          <Text style={styles.secondaryBtnText}>Gallery</Text>
-        </TouchableOpacity>
-      </View>
-
-      {errorMsg ? (
-        <View style={styles.errorCard} accessibilityRole="alert">
-          <View style={styles.errorDot} />
-          <Text style={styles.errorText}>{errorMsg}</Text>
-        </View>
-      ) : null}
-
-      {imageUri ? (
-        <View style={styles.previewCard}>
-          <Image source={{ uri: imageUri }} style={styles.previewImage} resizeMode="cover" />
-          <View style={styles.previewMeta}>
-            <Text style={styles.previewTitle}>Prescription</Text>
-            <Text style={styles.previewSub}>
-              {loading ? 'Analyzing…' : medications.length ? 'Scan complete' : 'Uploaded'}
-            </Text>
-          </View>
-        </View>
-      ) : null}
-
-      {loading ? (
-        <View style={styles.loadingCard}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-          <View style={styles.loadingTextWrap}>
-            <Text style={styles.loadingTitle}>Reading your prescription</Text>
-            <Text style={styles.loadingSub}>Matching salts and comparing prices…</Text>
-          </View>
-        </View>
-      ) : null}
-
-      {medications.length > 0 ? (
-        <View style={styles.summaryRow}>
-          <Text style={styles.summaryTitle}>
-            {medications.length} {medications.length === 1 ? 'medicine' : 'medicines'}
-          </Text>
-          {altCount > 0 ? (
-            <View style={styles.summaryPill}>
-              <Text style={styles.summaryPillText}>
-                {altCount} cheaper {altCount === 1 ? 'option' : 'options'} found
-              </Text>
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={st.root}>
       <StatusBar barStyle="light-content" />
-      <FlatList
-        data={medications}
-        keyExtractor={(_, i) => String(i)}
-        contentContainerStyle={styles.listContent}
-        ListHeaderComponent={header}
-        renderItem={({ item, index }) => <MedicationCard item={item} index={index} />}
-        ListEmptyComponent={
-          !loading ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>How it works</Text>
-              {[
-                'Snap a clear photo of a printed prescription.',
-                'We identify each medicine and its active content.',
-                'Ask your medical store for the cheaper same-content brand.',
-              ].map((step, i) => (
-                <View key={step} style={styles.stepRow}>
-                  <View style={styles.stepNum}>
-                    <Text style={styles.stepNumText}>{i + 1}</Text>
-                  </View>
-                  <Text style={styles.stepText}>{step}</Text>
-                </View>
-              ))}
+      <View style={st.hdr}><Text style={st.title}>MedScan</Text><Text style={st.pill}>INDIA + JAN AUSHADHI</Text></View>
+      <View style={st.tabs}>
+        <Pressable onPress={() => setTab('scan')} style={[st.tab, tab === 'scan' && st.tabOn]}><Text style={st.tabTxt}>Scan</Text></Pressable>
+        <Pressable onPress={() => setTab('history')} style={[st.tab, tab === 'history' && st.tabOn]}><Text style={st.tabTxt}>History ({logs.length})</Text></Pressable>
+      </View>
+      {tab === 'scan' ? (
+        <ScrollView contentContainerStyle={st.body}>
+          <View style={st.stage}>
+            {uri ? <Image source={{ uri }} style={st.img} resizeMode="cover" /> : <Text style={st.hint}>Scan printed/typed Rx for Indian & Jan Aushadhi options</Text>}
+            {busy ? <Animated.View pointerEvents="none" style={[st.laser, { transform: [{ translateY: laser.interpolate({ inputRange: [0, 1], outputRange: [6, 150] }) }] }]} /> : null}
+            {busy ? <View style={st.busyRow}><ActivityIndicator size="small" color="#070B12" /><Text style={st.busyTxt}>Scanning...</Text></View> : null}
+          </View>
+          <View style={st.row}>
+            <PressSpring label="Scan Camera" onPress={openCam} disabled={busy} />
+            <PressSpring label="Upload Photo" onPress={openGal} disabled={busy} alt />
+          </View>
+          {err ? <Text style={st.err}>{err}</Text> : null}
+          {meds.length > 0 ? (
+            <View style={st.row}>
+              <Pressable onPress={() => setSort('asc')} style={[st.sortBtn, sort === 'asc' && st.sortOn]}><Text style={st.sortTxt}>Cheapest → Most Expensive</Text></Pressable>
+              <Pressable onPress={() => setSort('desc')} style={[st.sortBtn, sort === 'desc' && st.sortOn]}><Text style={st.sortTxt}>Most Expensive → Cheapest</Text></Pressable>
             </View>
-          ) : undefined
-        }
-        ListFooterComponent={
-          medications.length > 0 ? (
-            <Text style={styles.disclaimer}>
-              Always confirm substitutions with your doctor or pharmacist.
-            </Text>
-          ) : undefined
-        }
-      />
-    </SafeAreaView>
+          ) : null}
+          {meds.map((m, i) => <MedCard key={m.id} m={m} idx={i} sort={sort} />)}
+          {raw ? <Text style={st.raw}>{raw}</Text> : null}
+        </ScrollView>
+      ) : (
+        <ScrollView contentContainerStyle={st.body}>
+          {logs.length === 0 ? <Text style={st.hint}>No scanned tablets yet.</Text> : logs.map((l) => (
+            <Pressable key={l.id} onPress={() => { setUri(l.uri); setRaw(l.raw); setMeds(l.meds); setTab('scan'); }} style={st.card}>
+              <Text style={st.tag}>{l.time} • {l.meds.length} meds</Text>
+              <Text style={st.brand}>{l.meds.map((x) => x.name).join(', ') || l.raw || 'Scanned Rx'}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+      <Modal visible={deniedModal} transparent animationType="fade">
+        <View style={st.bg}><View style={st.box}>
+          <Text style={st.brand}>Camera permission denied. Enable in Settings.</Text>
+          <View style={st.row}>
+            <Pressable onPress={() => setDeniedModal(false)} style={st.btnAlt}><Text style={st.btnTxtAlt}>Close</Text></Pressable>
+            <Pressable onPress={() => { setDeniedModal(false); Linking.openSettings(); }} style={st.btnMain}><Text style={st.btnTxt}>Settings</Text></Pressable>
+          </View>
+        </View></View>
+      </Modal>
+    </View>
   );
 }
 
-const glyph = StyleSheet.create({
-  cameraWrap: { width: 20, height: 18, justifyContent: 'flex-end' },
-  cameraBump: { position: 'absolute', top: 0, left: 6, width: 8, height: 4, borderRadius: 1.5 },
-  cameraBody: {
-    height: 14,
-    borderWidth: 2,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cameraLens: { width: 7, height: 7, borderRadius: 4, borderWidth: 2 },
-  galleryFrame: { width: 20, height: 16, borderWidth: 2, borderRadius: 4, overflow: 'hidden' },
-  gallerySun: { position: 'absolute', top: 2, right: 3, width: 4, height: 4, borderRadius: 2 },
-  galleryHill: {
+const st = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#070B12', paddingTop: 12 },
+  hdr: { paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  title: { color: '#F8FAFC', fontSize: 26, fontWeight: '800' },
+  pill: { color: '#6EE7B7', fontSize: 10, fontWeight: '700' },
+  tabs: { flexDirection: 'row', margin: 16, backgroundColor: '#0E1522', borderRadius: 12, padding: 4 },
+  tab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 9 },
+  tabOn: { backgroundColor: '#17243A' },
+  tabTxt: { color: '#E2E8F0', fontSize: 13, fontWeight: '700' },
+  body: { paddingHorizontal: 16, paddingBottom: 32, gap: 12 },
+  stage: { height: 164, borderRadius: 16, backgroundColor: '#0D1422', overflow: 'hidden', justifyContent: 'center', padding: 16, borderWidth: 1, borderColor: '#1E2D45' },
+  img: {
     position: 'absolute',
-    bottom: -6,
-    left: -2,
-    width: 14,
-    height: 12,
-    borderRadius: 3,
-    transform: [{ rotate: '45deg' }],
+    top: 0,
+    left: 0, 
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
   },
-});
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  listContent: { paddingBottom: 40 },
-
-  hero: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 22,
-    paddingTop: Platform.OS === 'android' ? 44 : 20,
-    paddingBottom: 64,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
-  },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  logoMark: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    backgroundColor: COLORS.onDark,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoCrossV: { position: 'absolute', width: 6, height: 18, borderRadius: 2, backgroundColor: COLORS.primary },
-  logoCrossH: { position: 'absolute', width: 18, height: 6, borderRadius: 2, backgroundColor: COLORS.primary },
-  brand: { fontSize: 18, fontWeight: '800', color: COLORS.onDark, letterSpacing: 0.3 },
-  heroTitle: {
-    marginTop: 22,
-    fontSize: 30,
-    lineHeight: 36,
-    fontWeight: '800',
-    color: COLORS.onDark,
-    letterSpacing: -0.5,
-  },
-  heroSub: { marginTop: 8, fontSize: 15, lineHeight: 22, color: COLORS.onDarkMuted, maxWidth: 320 },
-
-  actionCard: {
-    flexDirection: 'row',
-    gap: 10,
-    marginHorizontal: 18,
-    marginTop: -38,
-    padding: 10,
-    borderRadius: 20,
-    backgroundColor: COLORS.card,
-    ...shadow(6),
-  },
-  primaryBtn: {
-    flex: 1.7,
-    flexDirection: 'row',
-    gap: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primary,
-    paddingVertical: 16,
-    borderRadius: 14,
-  },
-  primaryBtnText: { color: COLORS.onDark, fontSize: 15, fontWeight: '700' },
-  secondaryBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primarySoft,
-    paddingVertical: 16,
-    borderRadius: 14,
-  },
-  secondaryBtnText: { color: COLORS.primaryDark, fontSize: 15, fontWeight: '700' },
-  btnDisabled: { opacity: 0.55 },
-
-  errorCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginHorizontal: 18,
-    marginTop: 14,
-    padding: 14,
-    borderRadius: 14,
-    backgroundColor: COLORS.dangerSoft,
-  },
-  errorDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.danger },
-  errorText: { flex: 1, color: COLORS.danger, fontSize: 14, fontWeight: '600', lineHeight: 20 },
-
-  previewCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    marginHorizontal: 18,
-    marginTop: 14,
-    padding: 10,
-    borderRadius: 16,
-    backgroundColor: COLORS.card,
-    ...shadow(2),
-  },
-  previewImage: { width: 64, height: 64, borderRadius: 12, backgroundColor: COLORS.line },
-  previewMeta: { flex: 1 },
-  previewTitle: { fontSize: 15, fontWeight: '700', color: COLORS.ink },
-  previewSub: { marginTop: 2, fontSize: 13, color: COLORS.muted },
-
-  loadingCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    marginHorizontal: 18,
-    marginTop: 14,
-    padding: 18,
-    borderRadius: 16,
-    backgroundColor: COLORS.card,
-    ...shadow(2),
-  },
-  loadingTextWrap: { flex: 1 },
-  loadingTitle: { fontSize: 15, fontWeight: '700', color: COLORS.ink },
-  loadingSub: { marginTop: 2, fontSize: 13, color: COLORS.muted },
-
-  summaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginHorizontal: 20,
-    marginTop: 24,
-    marginBottom: 12,
-  },
-  summaryTitle: { fontSize: 20, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.3 },
-  summaryPill: {
-    backgroundColor: COLORS.saveSoft,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  summaryPillText: { color: COLORS.saveDark, fontSize: 12, fontWeight: '700' },
-
-  medCard: {
-    marginHorizontal: 18,
-    marginBottom: 14,
-    padding: 16,
-    borderRadius: 20,
-    backgroundColor: COLORS.card,
-    ...shadow(3),
-  },
-  medHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  indexBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: COLORS.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  indexText: { color: COLORS.primaryDark, fontWeight: '800', fontSize: 15 },
-  medTitleWrap: { flex: 1 },
-  medName: { fontSize: 17, fontWeight: '800', color: COLORS.ink, letterSpacing: -0.2 },
-  medSub: { marginTop: 1, fontSize: 12, color: COLORS.muted },
-  dosageBadge: {
-    backgroundColor: COLORS.bg,
-    borderWidth: 1,
-    borderColor: COLORS.line,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
-  },
-  dosageText: { color: COLORS.ink, fontWeight: '700', fontSize: 12 },
-
-  sectionLabel: {
-    marginTop: 16,
-    marginBottom: 8,
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.muted,
-    letterSpacing: 1,
-  },
-  scheduleRow: { flexDirection: 'row', gap: 8 },
-  slot: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    borderRadius: 12,
-  },
-  slotOn: { backgroundColor: COLORS.primarySoft },
-  slotOff: { backgroundColor: COLORS.bg },
-  slotDot: { width: 7, height: 7, borderRadius: 4 },
-  slotDotOn: { backgroundColor: COLORS.primary },
-  slotDotOff: { backgroundColor: COLORS.line },
-  slotText: { fontSize: 12, fontWeight: '700' },
-  slotTextOn: { color: COLORS.primaryDark },
-  slotTextOff: { color: COLORS.muted, textDecorationLine: 'line-through' },
-  freqFallback: { backgroundColor: COLORS.primarySoft, padding: 10, borderRadius: 12 },
-  freqFallbackText: { color: COLORS.primaryDark, fontSize: 13, fontWeight: '600' },
-
-  saveCard: {
-    marginTop: 16,
-    padding: 16,
-    borderRadius: 18,
-    backgroundColor: COLORS.save,
-    ...Platform.select<ViewStyle>({
-      ios: {
-        shadowColor: COLORS.save,
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.3,
-        shadowRadius: 14,
-      },
-      default: { elevation: 5 },
-    }),
-  },
-  saveTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  saveEyebrow: { fontSize: 11, fontWeight: '800', color: COLORS.saveSoft, letterSpacing: 1.2 },
-  savePill: {
-    backgroundColor: COLORS.onDark,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  savePillText: { color: COLORS.saveDark, fontSize: 12, fontWeight: '800' },
-  saveBrand: {
-    marginTop: 10,
-    fontSize: 22,
-    fontWeight: '800',
-    color: COLORS.onDark,
-    letterSpacing: -0.4,
-  },
-  saveGeneric: { marginTop: 2, fontSize: 13, lineHeight: 19, color: COLORS.saveSoft },
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: COLORS.saveDark,
-  },
-  priceCol: { flex: 1 },
-  priceDivider: { width: 1, alignSelf: 'stretch', backgroundColor: COLORS.save, marginHorizontal: 12 },
-  priceLabel: { fontSize: 11, fontWeight: '700', color: COLORS.saveSoft, letterSpacing: 0.6 },
-  priceOld: {
-    marginTop: 3,
-    fontSize: 16,
-    fontWeight: '600',
-    color: COLORS.saveSoft,
-    textDecorationLine: 'line-through',
-    fontVariant: ['tabular-nums'],
-  },
-  priceNew: {
-    marginTop: 1,
-    fontSize: 22,
-    fontWeight: '800',
-    color: COLORS.onDark,
-    fontVariant: ['tabular-nums'],
-  },
-
-  emptyCard: {
-    marginHorizontal: 18,
-    marginTop: 22,
-    padding: 18,
-    borderRadius: 20,
-    backgroundColor: COLORS.card,
-    gap: 14,
-    ...shadow(2),
-  },
-  emptyTitle: { fontSize: 16, fontWeight: '800', color: COLORS.ink },
-  stepRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  stepNum: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: COLORS.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepNumText: { color: COLORS.primaryDark, fontWeight: '800', fontSize: 13 },
-  stepText: { flex: 1, fontSize: 14, lineHeight: 21, color: COLORS.muted },
-
-  disclaimer: {
-    marginTop: 6,
-    marginHorizontal: 28,
-    textAlign: 'center',
-    fontSize: 12,
-    lineHeight: 18,
-    color: COLORS.muted,
-  },
+  hint: { color: '#94A3B8', fontSize: 13, textAlign: 'center' },
+  laser: { position: 'absolute', left: 12, right: 12, height: 3, backgroundColor: '#10B981' },
+  busyRow: { position: 'absolute', bottom: 10, alignSelf: 'center', flexDirection: 'row', gap: 6, backgroundColor: '#A7F3D0', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 99 },
+  busyTxt: { color: '#070B12', fontSize: 12, fontWeight: '700' },
+  row: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  btn: { paddingVertical: 13, paddingHorizontal: 14, borderRadius: 13, alignItems: 'center', flex: 1 },
+  btnMain: { backgroundColor: '#10B981', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, alignItems: 'center', flex: 1 },
+  btnAlt: { backgroundColor: '#121B2D', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, alignItems: 'center', flex: 1, borderWidth: 1, borderColor: '#253552' },
+  btnTxt: { color: '#05100B', fontWeight: '800', fontSize: 14 },
+  btnTxtAlt: { color: '#E2E8F0', fontWeight: '700', fontSize: 13 },
+  err: { color: '#FCA5A5', fontSize: 12 },
+  sortBtn: { flex: 1, padding: 9, borderRadius: 10, backgroundColor: '#0E1522', alignItems: 'center' },
+  sortOn: { backgroundColor: '#132A24', borderWidth: 1, borderColor: '#10B981' },
+  sortTxt: { color: '#E2E8F0', fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  card: { backgroundColor: '#0D1422', borderRadius: 15, padding: 13, gap: 8, borderWidth: 1, borderColor: '#1C2940' },
+  medName: { color: '#F8FAFC', fontSize: 16, fontWeight: '800' },
+  meta: { color: '#94A3B8', fontSize: 12 },
+  save: { color: '#34D399', fontSize: 12, fontWeight: '800' },
+  salt: { color: '#7DD3FC', fontSize: 12, fontWeight: '700', backgroundColor: '#121D30', padding: 8, borderRadius: 9 },
+  opt: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 10, borderRadius: 11, backgroundColor: '#10192A', gap: 8 },
+  optCheap: { backgroundColor: 'rgba(16,185,129,0.12)', borderWidth: 1, borderColor: '#10B981' },
+  tag: { color: '#38BDF8', fontSize: 10, fontWeight: '700' },
+  brand: { color: '#F1F5F9', fontSize: 13, fontWeight: '700' },
+  price: { color: '#F8FAFC', fontSize: 15, fontWeight: '800' },
+  raw: { color: '#64748B', fontSize: 11 },
+  bg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 },
+  box: { backgroundColor: '#0F1726', borderRadius: 16, padding: 18, gap: 14 },
 });
